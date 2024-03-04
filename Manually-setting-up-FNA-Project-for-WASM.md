@@ -146,7 +146,7 @@ if (
 }
 ```
 8. Edit `MyProject.Wasm.csproj` as text, and add the following (change the `lib` paths if you are using a different layout, but point at the Emscripten ones):
-```c#
+```xml
     <PropertyGroup>
         <EmccLinkOptimizationFlag>-O1</EmccLinkOptimizationFlag>
         <EmccExtraLDFlags>--js-library $(MSBuildProjectDirectory.Replace('\', '/'))/js/library-fixemscripten.js -sFULL_ES3</EmccExtraLDFlags>
@@ -191,6 +191,197 @@ isn't relevant.
 
 Because it's WASM, this even allows you to host it on Github Pages, or any such host (as long as it allows `.wasm` files).
 
+# Assets/File System
+
+Unfortunately in .NET 8 [there is no built-in VFS support as part of the build](https://github.com/dotnet/runtime/issues/99223). The JS 
+functions for it exist, but there's no MSBuild targets/tasks that set it up so a bunch of files are automatically loaded to VFS. 
+
+We'll use an image `test1.png` as an example. There are two approaches you can take for this:
+
+## Minimal Asset System
+
+This is probably best to start off with because it's simple to track down issues and it's very obvious what's happening. Switching to
+the more complex system is also possible later. 
+
+In your Web project, create an `assets` folder in `wwwroot`, and add an `img` subfolder to it. Then put the image inside it, so that
+the file is under `/wwwroot/assets/img/test1.png`. If you ran the project now, you would be able to see the image at: `https://localhost:51001/assets/img/test1.png`, but loading it via
+`File.ReadAllBytes`, or `Content.Load<Texture2D>`, would fail.
+
+In `main.js`, on the `await dotnet` line, turn it into this:
+
+```c#
+const { setModuleImports, getAssemblyExports, getConfig } = await dotnet
+    .withModuleConfig({
+        onConfigLoaded: (config) => {
+            if (!config.resources.vfs) {
+                config.resources.vfs = {}
+            }
+
+            config.resources.vfs["/assets/img/test1.png"] = { "../assets/img/test1.png" };
+            //add other files here
+        },
+    })
+    .create();
+```
+
+Re-run the project and then refresh the page. You should now be able to also load the file via `File` or `Content.Load<T>`
+using the string `/assets/img/test1.png` (it has to match pretty much exactly).
+
+For every asset change, you have to update `main.js` to add/change it there.
+
+## Complex Asset System
+
+This is an automated system that aims to avoid the need to update `main.js`. It uses a set of custom MSBuild targets,
+and a small JS harness, to automate this update process.
+
+Create the same layout in `wwwroot`.
+
+In your .csproj, add these elements:
+
+```xml
+    <PropertyGroup>
+        <CustomAssetManifestRoot>wwwroot</CustomAssetManifestRoot>
+        <CustomAssetManifestFile>asset_manifest.csv</CustomAssetManifestFile>
+        <CustomAssetManifestVerbose>false</CustomAssetManifestVerbose>
+        <CustomAssetManifestVerbose Condition="$(Configuration) == 'Debug'">true</CustomAssetManifestVerbose>
+    </PropertyGroup>
+    <ItemGroup>
+        <Content Remove="$(CustomAssetManifestRoot)\$(CustomAssetManifestFile)" />
+        <CustomAssets Include="wwwroot\assets\**\*"/>
+    </ItemGroup>
+    <Target Name="CustomAssetManifest_PackageAssets" BeforeTargets="AssignTargetPaths">
+        <PropertyGroup>
+            <IntermediateCustomAssetManifestRootPath>$(IntermediateOutputPath)</IntermediateCustomAssetManifestRootPath>
+            <IntermediateCustomAssetManifestPath>$(IntermediateCustomAssetManifestRootPath)$(CustomAssetManifestFile)</IntermediateCustomAssetManifestPath>
+        </PropertyGroup>
+        <ItemGroup>
+            <CustomAssetsNoRoot Include="@(CustomAssets -> '/assets/%(RecursiveDir)%(Filename)%(Extension)')" />
+        </ItemGroup>
+
+        <Message Text="No custom assets to bundle" Condition="@(CustomAssetsNoRoot->Count()) == 0 and $(CustomAssetManifestVerbose) == 'true'" />
+        <Message Text="Found @(CustomAssetsNoRoot->Count()) custom assets: @(CustomAssetsNoRoot)" Condition="@(CustomAssetsNoRoot->Count()) > 0 and $(CustomAssetManifestVerbose) == 'true'" />
+        <Message Text="Outputting custom asset manifest to: $(IntermediateCustomAssetManifestPath)" />
+        <WriteLinesToFile
+                File="$(IntermediateCustomAssetManifestPath)"
+                Lines="@(CustomAssetsNoRoot)"
+                Overwrite="true"
+        />
+
+        <ItemGroup>
+            <FileWrites Include="$(IntermediateCustomAssetManifestPath)" />
+        </ItemGroup>
+
+        <ItemGroup>
+            <IntermediateCustomAssetManifestItem
+                    Include="$(IntermediateCustomAssetManifestPath)"
+                    RelativePath="$(CustomAssetManifestFile)"
+            />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="CustomAssetManifest_Build" DependsOnTargets="CustomAssetManifest_PackageAssets" BeforeTargets="GenerateStaticWebAssetsManifest">
+        <DefineStaticWebAssets
+                CandidateAssets="@(IntermediateCustomAssetManifestItem)"
+                SourceId="$(PackageId)"
+                SourceType="Computed"
+                AssetKind="Build"
+                AssetRole="Primary"
+                CopyToOutputDirectory="PreserveNewest"
+                CopyToPublishDirectory="Never"
+                ContentRoot="$(OutDir)/wwwroot"
+                BasePath="/"
+                RelativePathPattern="$(IntermediateCustomAssetManifestRootPath)"
+                RelativePathFilter=""
+                Condition=""
+        >
+            <Output TaskParameter="Assets" ItemName="CustomAssetManifestAsset" />
+        </DefineStaticWebAssets>
+
+        <ItemGroup>
+            <StaticWebAsset Include="@(CustomAssetManifestAsset)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="CustomAssetManifest_Publish" DependsOnTargets="CustomAssetManifest_PackageAssets" BeforeTargets="ComputeFilesToPublish">
+        <DefineStaticWebAssets
+                CandidateAssets="@(IntermediateCustomAssetManifestItem)"
+                SourceId="$(PackageId)"
+                SourceType="Computed"
+                AssetKind="Publish"
+                AssetRole="Primary"
+                CopyToOutputDirectory="Never"
+                CopyToPublishDirectory="PreserveNewest"
+                ContentRoot="$(PublishDir)/wwwroot"
+                BasePath="/"
+                RelativePathPattern="$(IntermediateCustomAssetManifestRootPath)"
+                RelativePathFilter=""
+                Condition=""
+        >
+            <Output TaskParameter="Assets" ItemName="CustomAssetManifestAsset" />
+        </DefineStaticWebAssets>
+
+        <ItemGroup>
+            <StaticWebAsset Include="@(CustomAssetManifestAsset)" />
+        </ItemGroup>
+    </Target>
+```
+
+This says that on build/publish it will create an `asset_manifest.csv` file with one asset path per line, matching every file inside `wwwroot/assets` folder.
+
+Then change main.js and add this code **before** the `await dotnet` line, but after the `import { dotnet }` line:
+
+```js
+//we load the asset manifest early so that we can use it to set the dotnet config
+let assetManifest = await globalThis.fetch("asset_manifest.csv");
+let assetManifestText = "";
+if (!assetManifest.ok)
+{
+    console.error("Unable to load asset manifest");
+    console.error(assetManifest);
+}
+else {
+    assetManifestText = await assetManifest.text();
+}
+let assetList = assetManifestText.split('\n')
+    .filter(i => i)
+    .map(i => i.trim().replace('\\', '/'));
+console.log(`Found ${assetList.length} assets in manifest`);
+```
+
+To speed up this download, also add this line to `index.html` above `<script type='module'`: `<link rel="preload" href="./asset_manifest.csv" as="fetch" crossorigin="anonymous">`
+
+Then finally edit `main.js` to add this to the `await dotnet` line:
+
+```js
+    .withModuleConfig({
+        onConfigLoaded: (config) => {
+            if (!config.resources.vfs) {
+                config.resources.vfs = {}
+            }
+
+            for (let asset of assetList)
+            {
+                asset = asset.trim();
+                console.log(`Found ${asset}, adding to VFS`);
+                config.resources.vfs[asset] = {};
+                const assetPath = `../${asset}`;
+                config.resources.vfs[asset][assetPath] = null;
+            }
+        },
+    })
+```
+
+This uses the previously downloaded file to populate the VFS.
+
+## VFS Notes
+
+You should be aware that VFS is not an ideal system, and it has a number of implications:
+
+* Populating files into the VFS gets done ahead of the application starting (by default, but changing this in dotnet is non-trivial), so it can slow down application start
+* The VFS is stored in memory, so the more assets loaded, the larger the memory footprint of the application
+* VFS is always synchronous, so loading from it is always fully synchronous; even if you want to stream data from it
+* Future .NET versions will either improve or change this functionality, and potentially break the above approaches
+
 # Potential Failures
 
 There are a number of things in WASM that are not quite the same as normal OpenGL ES/input/etc, due to the nature of the system. 
@@ -208,5 +399,4 @@ and instead attempting to see how feasible single-threaded performance is. If it
 # TODO things
 
 * dotnet template
-* Assets/content loading
 * 
