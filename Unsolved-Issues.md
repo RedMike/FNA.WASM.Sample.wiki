@@ -7,7 +7,7 @@ There are a number of things that don't work the same way in a web context, and 
 
 These include things like: the audio devices function differently and will only actually play audio/capture input after permissions are given or after a user interacts with a page, `SDL_RenderPresent` won't do anything because of how rendering works.
 
-There are a few more not mentioned, around things that do not get handled in OpenGL calls but instead are expected to be set on the WebGL context (via Javascript/HTML). These are generally fairly specialised calls and it should be obvious if that's the issue (or searching for the error message will find an explanation).
+There are a few more not mentioned, around things that do not get handled in OpenGL calls but instead are expected to be set on the WebGL context (via Javascript/HTML). These are generally fairly specialised calls and it should be obvious if that's the issue (or searching for the error message will find an explanation). Using `[JsImport]` and `[JsExport]` it's possible to have C# calls that call the relevant behaviour.
 
 
 # Song and SoundEffect Limitations
