@@ -9,6 +9,8 @@ These include things like: the audio devices function differently and will only 
 
 There are a few more not mentioned, around things that do not get handled in OpenGL calls but instead are expected to be set on the WebGL context (via Javascript/HTML). These are generally fairly specialised calls and it should be obvious if that's the issue (or searching for the error message will find an explanation). Using `[JsImport]` and `[JsExport]` it's possible to have C# calls that call the relevant behaviour.
 
+Importantly, threading is also starting to be supported but has a number of restrictions/limitations and is difficult to use. Not currently recommended, and would require a rebuilt SDL anyway.
+
 
 # Song and SoundEffect Limitations
 Specifically for FNA, there is a limitation on using both Song and SoundEffect within the same application, when using SDL2. [This limitations stems from this SDL2 issue.](https://github.com/libsdl-org/SDL/issues/5485) Technically it could be worked around within FNA/FAudio by changing the behaviour, but that would break compatibility with XNA which is not ideal; the better approach would be for SDL to handle the platform the way it gets handled on other platforms. 
