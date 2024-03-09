@@ -384,19 +384,11 @@ You should be aware that VFS is not an ideal system, and it has a number of impl
 
 # Potential Failures
 
-There are a number of things in WASM that are not quite the same as normal OpenGL ES/input/etc, due to the nature of the system. 
-[A number of changes are listed on SDL's Emscripten page here.](https://wiki.libsdl.org/SDL2/README/emscripten)
-
-Some particular OpenGL things may require you to set values on the canvas object in JS, which you can use the `[JsImport]` and `[JsExport]` 
-attributes to arrange.
-
-Most importantly: While WASM is beginning to support threads, support for them is still limited and there are a large number of
-quirks that you must be aware of, including it being very difficult to even *begin* using them because of security restrictions. If
-you're not already very familiar with developing for the web and thus know about them already, I would not recommend trying this
-and instead attempting to see how feasible single-threaded performance is. If it's really not feasible, then you might be out of luck for now!
+[This page lists a number of issues/limitations that have limited or no workarounds.](https://github.com/RedMike/FNA.WASM.Sample/wiki/Unsolved-Issues)
 
 
 # TODO things
 
 * dotnet template
-* 
+* Audio explanation and harness for start-up context
+* 3D/Effects
